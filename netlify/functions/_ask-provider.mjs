@@ -59,6 +59,32 @@ function providerError(status) {
   throw error;
 }
 
+function tokenOrNull(value) {
+  if (value == null || value === '') return null;
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.round(n);
+}
+
+export function usageRecord(usage, model) {
+  const src = usage && typeof usage === 'object' ? usage : {};
+  const input = src.input_tokens != null ? src.input_tokens : src.prompt_tokens;
+  const output = src.output_tokens != null ? src.output_tokens : src.completion_tokens;
+  const cacheRead = src.cache_read_input_tokens != null
+    ? src.cache_read_input_tokens
+    : (src.prompt_tokens_details && src.prompt_tokens_details.cached_tokens);
+  const chosen = typeof model === 'string' && model
+    ? model
+    : (typeof src.model === 'string' ? src.model : '');
+  return {
+    model: chosen.slice(0, 80),
+    input_tokens: tokenOrNull(input),
+    output_tokens: tokenOrNull(output),
+    cache_read_input_tokens: tokenOrNull(cacheRead),
+    cache_creation_input_tokens: tokenOrNull(src.cache_creation_input_tokens)
+  };
+}
+
 export async function openaiComplete({ baseUrl, apiKey, model, messages, maxTokens, fetchImpl, signal }) {
   const root = String(baseUrl || 'https://api.openai.com/v1').replace(/\/$/, '');
   let res;
@@ -96,7 +122,7 @@ export async function openaiComplete({ baseUrl, apiKey, model, messages, maxToke
   if (!res.ok) providerError(res.status);
   const text = data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content;
   if (typeof text !== 'string' || !text.trim()) providerError(res.status);
-  return text.trim();
+  return { text: text.trim(), usage: usageRecord(data && data.usage, (data && data.model) || model || '') };
 }
 
 export async function anthropicComplete({ apiKey, model, messages, maxTokens, fetchImpl, signal }) {
@@ -137,7 +163,7 @@ export async function anthropicComplete({ apiKey, model, messages, maxTokens, fe
   const blocks = data && Array.isArray(data.content) ? data.content : [];
   const text = blocks.filter(block => block && block.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n').trim();
   if (!text) providerError(res.status);
-  return text;
+  return { text, usage: usageRecord(data && data.usage, (data && data.model) || model || ANTHROPIC_MODEL) };
 }
 
 const ADAPTERS = { openai: openaiComplete, anthropic: anthropicComplete };

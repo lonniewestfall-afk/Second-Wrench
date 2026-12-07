@@ -2,7 +2,9 @@
  * Public chat stays off unless AI_CHAT_ENABLED is on.
  * A private preview token from PREVIEW_TOKENS is carried in the sw_preview cookie.
  * Photos are resized and re-encoded by the browser, stripped of EXIF here, and
- * never written to the blob store or the log. Chat text is not logged unless
+ * never written to the blob store or the log. Off-topic questions and attempts
+ * to override the instructions are refused before the model. Token counts are
+ * logged for a later meter and are not stored. Chat text is not logged unless
  * AI_LOG_CONTENT=true, and never when Global Privacy Control is on.
  * Rate-limit keys store a daily hash, not a raw IP, and the previous day's
  * hash keys are deleted. */
@@ -11,9 +13,10 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { allowedBase, chatMode, envInt, PREVIEW_COOKIE, previewClearCookie, previewSetCookie, readPreviewToken, requestAllowed, tokenMatches } from './_ask-flags.mjs';
 import { clientIp, dayStamp, DEFAULT_DAILY_CAP, DEFAULT_HOUR_CAP, DEFAULT_VISITOR_CAP, hashIp, hourStamp, takeSlot } from './_ask-limits.mjs';
-import { ANTHROPIC_MODEL, getAdapter, stripJpegMetadata } from './_ask-provider.mjs';
+import { ANTHROPIC_MODEL, getAdapter, stripJpegMetadata, usageRecord } from './_ask-provider.mjs';
 import { buildMessages, citationsFor, retrieve } from './_ask-retrieve.mjs';
 import { MESSAGES, outputHasSafeAdjective, screenModel, screenUser, stripSafeWords } from './_ask-safety.mjs';
+import { modelLeftScope, SCOPE_MESSAGE, screenScope } from './_ask-scope.mjs';
 
 const LATER = new Set(['photo', 'photos', 'image', 'images', 'audio', 'voice', 'auth', 'signin', 'signIn']);
 const BODY_TEXT = 12000;
@@ -39,6 +42,8 @@ export function logLine(event) {
   };
   if (Number.isInteger(event.providerStatus)) line.providerStatus = event.providerStatus;
   if (event.logContent === true && event.gpc !== true && event.content) line.content = event.content;
+  if (event.usage && typeof event.usage === 'object') line.usage = usageRecord(event.usage, event.usage.model);
+  if (event.disagree === true) line.disagree = true;
   return line;
 }
 
@@ -160,6 +165,13 @@ function userText(messages) {
   return messages.filter(message => message.role === 'user').map(message => message.content).join('\n');
 }
 
+function completionOf(raw) {
+  if (raw && typeof raw === 'object' && typeof raw.text === 'string') {
+    return { text: raw.text, usage: raw.usage && typeof raw.usage === 'object' ? usageRecord(raw.usage, raw.usage.model) : null };
+  }
+  return { text: String(raw == null ? '' : raw), usage: null };
+}
+
 function reply(status, payload, meta, extraHeaders) {
   const event = Object.assign({ status, action: payload.safety && payload.safety.code || payload.error || '' }, meta || {});
   return { response: json(status, payload, extraHeaders), event };
@@ -255,9 +267,24 @@ export async function handleAsk(request, deps) {
   if (!index) return finish(reply(503, { ok: false, error: 'unconfigured', message: MESSAGES.unconfigured }, meta));
 
   const hasImages = parsed.messages.some(message => message.images && message.images.length);
+  const userMessages = parsed.messages.filter(message => message.role === 'user');
+  const latest = userMessages[userMessages.length - 1].content;
+  const prior = userMessages.slice(0, -1).map(message => message.content).join('\n');
   const found = retrieve(index, userText(parsed.messages), 6);
+  const scope = screenScope(latest, { prior, images: hasImages });
+  if (scope.action !== 'allow') {
+    const scopeMeta = Object.assign({}, meta, { action: scope.code });
+    if (found.known) scopeMeta.disagree = true;
+    return finish(reply(200, {
+      ok: true,
+      message: SCOPE_MESSAGE,
+      citations: [{ title: 'Start the guided check', href: '/#/' }],
+      flow: null,
+      safety: { action: 'refuse', code: scope.code }
+    }, scopeMeta));
+  }
   if (!found.known && !hasImages) {
-    return finish(reply(200, { ok: true, message: MESSAGES.unknown, citations: [{ title: 'Answers', href: '/answers/' }, { title: 'Start the guided check', href: '/#/' }], flow: null, safety: null }, Object.assign({}, meta, { action: 'unknown' })));
+    return finish(reply(200, { ok: true, message: MESSAGES.unknown, citations: [{ title: 'Answers', href: '/answers/' }, { title: 'Start the guided check', href: '/#/' }], flow: null, safety: null }, Object.assign({}, meta, { action: 'unknown', disagree: true })));
   }
 
   let store = deps && deps.store;
@@ -307,8 +334,17 @@ export async function handleAsk(request, deps) {
     return finish(reply(502, { ok: false, error: 'provider', message: 'The assistant did not answer. Please use the guided check: /#/' }, Object.assign({}, meta, { action: 'provider', providerStatus })));
   }
 
-  const clipped = String(raw).slice(0, maxTokens * 8);
-  const after = screenModel(clipped);
+  const answered = completionOf(raw);
+  const clipped = String(answered.text).slice(0, maxTokens * 8);
+  let after = screenModel(clipped);
+  if (after.ok && modelLeftScope(after.message)) {
+    after = {
+      ok: false,
+      code: 'off_topic',
+      message: SCOPE_MESSAGE,
+      citations: [{ title: 'Start the guided check', href: '/#/' }]
+    };
+  }
   const message = outputHasSafeAdjective(after.message) ? stripSafeWords(after.message) : after.message;
   const citations = after.ok ? citationsFor(found.chunks) : (after.citations || []);
   const question = parsed.messages[parsed.messages.length - 1].content;
@@ -318,7 +354,11 @@ export async function handleAsk(request, deps) {
     citations,
     flow: citations.find(item => item.flow) || null,
     safety: after.ok ? null : { action: 'refuse', code: after.code }
-  }, Object.assign({}, meta, { action: after.code || 'answer', content: logContent && !gpc ? question : '' }), cookieHeaders));
+  }, Object.assign({}, meta, {
+    action: after.code || 'answer',
+    content: logContent && !gpc ? question : '',
+    usage: answered.usage
+  }), cookieHeaders));
 }
 
 export async function openAskStore() {
