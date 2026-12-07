@@ -167,16 +167,17 @@ try {
 }
 if (baseline) {
   const sig = node => node.options.map(o => o.id + '->' + o.next);
-  const baseIds = Object.keys(baseline).filter(id => id.startsWith('ms.')).sort();
+  const baseIds = Object.keys(baseline).filter(id => id.startsWith('ms.') && !NEW.includes(id)).sort();
   const nowIds = Object.keys(F.nodes).filter(id => id.startsWith('ms.') && !NEW.includes(id)).sort();
   A.deepEqual(nowIds, baseIds, 'MS-H2 existing ms node ids');
   for (const id of baseIds) {
     const before = sig(baseline[id]);
     const after = sig(F.nodes[id]);
-    if (id === 'ms.error.capture' || id === 'ms.error.manual_lookup') {
+    const hitachiRow = 'brand_hitachi->ms.error.hitachi_model';
+    if ((id === 'ms.error.capture' || id === 'ms.error.manual_lookup') && !before.includes(hitachiRow)) {
       const expected = before.slice();
       const at = expected.findIndex(row => row.startsWith('hazard_now->'));
-      expected.splice(at, 0, 'brand_hitachi->ms.error.hitachi_model');
+      expected.splice(at, 0, hitachiRow);
       A.deepEqual(after, expected, 'MS-H2 options ' + id);
     } else {
       A.deepEqual(after, before, 'MS-H2 options ' + id);

@@ -14,6 +14,12 @@ export function chatMode(value) {
   return 'off';
 }
 
+/* New account, meter, and billing switches. Unset stays off. */
+export function flagOn(value) {
+  const raw = String(value == null ? '' : value).trim().toLowerCase();
+  return raw === 'true' || raw === '1' || raw === 'on';
+}
+
 export function cookieSafe(token) {
   return typeof token === 'string' && /^[A-Za-z0-9._~-]{1,200}$/.test(token);
 }

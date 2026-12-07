@@ -4,15 +4,19 @@
  * Photos are resized and re-encoded by the browser, stripped of EXIF here, and
  * never written to the blob store or the log. Off-topic questions and attempts
  * to override the instructions are refused before the model. Token counts are
- * logged for a later meter and are not stored. Chat text is not logged unless
- * AI_LOG_CONTENT=true, and never when Global Privacy Control is on.
+ * logged and are not returned to the browser. When SW_METERING_ENABLED is on,
+ * a signed-in subscriber's usage is reserved and then settled in sw-usage.
+ * That store keeps tokens and cost, not chat text. The flag defaults off.
+ * Chat text is not logged unless AI_LOG_CONTENT=true, and never when Global Privacy Control is on.
  * Rate-limit keys store a daily hash, not a raw IP, and the previous day's
  * hash keys are deleted. */
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allowedBase, chatMode, envInt, PREVIEW_COOKIE, previewClearCookie, previewSetCookie, readPreviewToken, requestAllowed, tokenMatches } from './_ask-flags.mjs';
+import { openUserStore } from './_ask-auth.mjs';
+import { allowedBase, chatMode, envInt, flagOn, PREVIEW_COOKIE, previewClearCookie, previewSetCookie, readPreviewToken, requestAllowed, tokenMatches } from './_ask-flags.mjs';
 import { clientIp, dayStamp, DEFAULT_DAILY_CAP, DEFAULT_HOUR_CAP, DEFAULT_VISITOR_CAP, hashIp, hourStamp, takeSlot } from './_ask-limits.mjs';
+import { abortMeter, beginMeter, finishMeter, openUsageStore } from './_ask-meter.mjs';
 import { ANTHROPIC_MODEL, getAdapter, stripJpegMetadata, usageRecord } from './_ask-provider.mjs';
 import { buildMessages, citationsFor, retrieve } from './_ask-retrieve.mjs';
 import { MESSAGES, outputHasSafeAdjective, screenModel, screenUser, stripSafeWords } from './_ask-safety.mjs';
@@ -43,6 +47,8 @@ export function logLine(event) {
   if (Number.isInteger(event.providerStatus)) line.providerStatus = event.providerStatus;
   if (event.logContent === true && event.gpc !== true && event.content) line.content = event.content;
   if (event.usage && typeof event.usage === 'object') line.usage = usageRecord(event.usage, event.usage.model);
+  if (Number.isInteger(event.costMicros)) line.costMicros = event.costMicros;
+  if (event.counted === true || event.counted === false) line.counted = event.counted;
   if (event.disagree === true) line.disagree = true;
   return line;
 }
@@ -287,12 +293,52 @@ export async function handleAsk(request, deps) {
     return finish(reply(200, { ok: true, message: MESSAGES.unknown, citations: [{ title: 'Answers', href: '/answers/' }, { title: 'Start the guided check', href: '/#/' }], flow: null, safety: null }, Object.assign({}, meta, { action: 'unknown', disagree: true })));
   }
 
+  const maxTokens = envInt(env.AI_MAX_OUTPUT_TOKENS, 400, 64, 1000);
+  const outbound = buildMessages(parsed.messages, found.chunks);
+  let meter = { metering: false };
+  if (flagOn(env.SW_METERING_ENABLED)) {
+    let userStore = deps && deps.userStore;
+    let usageStore = deps && deps.usageStore;
+    if (!userStore || !usageStore) {
+      try {
+        if (!userStore) userStore = await openUserStore();
+        if (!usageStore) usageStore = await openUsageStore();
+      } catch (err) {
+        userStore = null;
+        usageStore = null;
+      }
+    }
+    if (!userStore || !usageStore) return finish(reply(503, { ok: false, error: 'unconfigured', message: MESSAGES.unconfigured }, meta));
+    try {
+      meter = await beginMeter({
+        env,
+        request,
+        now: now.getTime(),
+        userStore,
+        usageStore,
+        messages: outbound,
+        maxTokens,
+        model: setup.model
+      });
+    } catch (err) {
+      return finish(reply(503, { ok: false, error: 'unconfigured', message: MESSAGES.unconfigured }, meta));
+    }
+    if (!meter.ok) {
+      const payload = { ok: false, error: meter.error, message: meter.message };
+      if (Number.isInteger(meter.answersLeft)) payload.answersLeft = meter.answersLeft;
+      return finish(reply(meter.status, payload, Object.assign({}, meta, { action: meter.error }), cookieHeaders));
+    }
+  }
+
   let store = deps && deps.store;
   if (!store) {
     try {
       const blobs = await import('@netlify/blobs');
       store = blobs.getStore({ name: 'sw-ask', region: 'us-east-2', consistency: 'strong' });
     } catch (err) {
+      if (meter.metering) {
+        try { await abortMeter(meter); } catch (ignore) { /* the hold expires */ }
+      }
       return finish(reply(503, { ok: false, error: 'unconfigured', message: MESSAGES.unconfigured }, meta));
     }
   }
@@ -311,11 +357,18 @@ export async function handleAsk(request, deps) {
       hourCap: caps.hourCap
     });
   } catch (err) {
+    if (meter.metering) {
+      try { await abortMeter(meter); } catch (ignore) { /* the hold expires */ }
+    }
     return finish(reply(503, { ok: false, error: 'unconfigured', message: MESSAGES.unconfigured }, meta));
   }
-  if (!slot.ok) return finish(reply(429, { ok: false, error: 'limited', message: MESSAGES.limited }, Object.assign({}, meta, { action: 'limited' })));
+  if (!slot.ok) {
+    if (meter.metering) {
+      try { await abortMeter(meter); } catch (ignore) { /* the hold expires */ }
+    }
+    return finish(reply(429, { ok: false, error: 'limited', message: MESSAGES.limited }, Object.assign({}, meta, { action: 'limited' })));
+  }
 
-  const maxTokens = envInt(env.AI_MAX_OUTPUT_TOKENS, 400, 64, 1000);
   const adapter = getAdapter(setup.provider);
   let raw;
   try {
@@ -324,12 +377,15 @@ export async function handleAsk(request, deps) {
       baseUrl: setup.base,
       apiKey: setup.key,
       model: setup.model,
-      messages: buildMessages(parsed.messages, found.chunks),
+      messages: outbound,
       maxTokens,
       fetchImpl,
       signal
     });
   } catch (err) {
+    if (meter.metering) {
+      try { await abortMeter(meter); } catch (ignore) { /* the hold expires */ }
+    }
     const providerStatus = Number.isInteger(err && err.status) ? err.status : 0;
     return finish(reply(502, { ok: false, error: 'provider', message: 'The assistant did not answer. Please use the guided check: /#/' }, Object.assign({}, meta, { action: 'provider', providerStatus })));
   }
@@ -348,17 +404,35 @@ export async function handleAsk(request, deps) {
   const message = outputHasSafeAdjective(after.message) ? stripSafeWords(after.message) : after.message;
   const citations = after.ok ? citationsFor(found.chunks) : (after.citations || []);
   const question = parsed.messages[parsed.messages.length - 1].content;
+  let settled = null;
+  if (meter.metering) {
+    try {
+      settled = await finishMeter(meter, {
+        usage: answered.usage,
+        counted: after.ok === true,
+        action: after.code || 'answer',
+        model: setup.model
+      });
+    } catch (err) {
+      settled = null;
+    }
+  }
+  const done = {
+    action: after.code || 'answer',
+    content: logContent && !gpc ? question : '',
+    usage: answered.usage
+  };
+  if (settled) {
+    done.costMicros = settled.costMicros;
+    done.counted = settled.counted;
+  }
   return finish(reply(200, {
     ok: true,
     message,
     citations,
     flow: citations.find(item => item.flow) || null,
     safety: after.ok ? null : { action: 'refuse', code: after.code }
-  }, Object.assign({}, meta, {
-    action: after.code || 'answer',
-    content: logContent && !gpc ? question : '',
-    usage: answered.usage
-  }), cookieHeaders));
+  }, Object.assign({}, meta, done), cookieHeaders));
 }
 
 export async function openAskStore() {

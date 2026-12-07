@@ -27,7 +27,7 @@ assert(configText.includes("termsVersion: 'public-beta-2026-10-20.1'"), 'terms v
 assert(appText.includes('function askChatWanted()') && appText.includes('if (askChatWanted())'), 'chat script loads only when the flag allows it');
 assert(appText.includes("C.aiChatEnabled === true") && appText.includes("C.aiChatEnabled !== 'preview'") && appText.includes('aichat=1'), 'preview param is gated');
 assert(/from = "\/api\/ask"/.test(tomlText) && /to = "\/\.netlify\/functions\/ask"/.test(tomlText), 'ask function route');
-assert(chatText.includes('signIn: null') && chatText.includes('voice: null'), 'sign-in and voice stay unwired');
+assert(chatText.includes("signIn: 'email'") && chatText.includes('voice: null'), 'sign-in is an email code and voice stays unwired');
 assert(chatText.includes("photoInput: 'jpeg'"), 'photo upload is a re-encoded jpeg');
 assert(!/sessionStorage|FormData|FileReader/.test(chatText), 'chat does not store a session or attach original files');
 assert(chatText.includes("const PREVIEW_STORE = 'sw_preview'") && chatText.includes('localStorage.getItem(PREVIEW_STORE)') && chatText.includes('localStorage.setItem(PREVIEW_STORE, token)'), 'a blocked cookie can keep the preview token locally');
@@ -232,7 +232,8 @@ async function main() {
   assert(shown.window.document.querySelector('.ask-launch'), 'flag on shows the launcher');
   assert(shown.window.document.querySelector('.ask-disclaimer').textContent === chat.disclaimer, 'disclaimer is the legal text');
   assert(shown.window.document.querySelector('input[type="file"]'), 'photo input is in the panel');
-  assert(!shown.window.document.querySelector('.ask-credit'), 'public-on panel has no provider line');
+  assert(shown.window.document.querySelector('.ask-credit').textContent === 'Powered by Claude', 'the panel shows the plain-text credit');
+  assert(!shown.window.document.querySelector('.ask-credit img') && !shown.window.document.querySelector('a[href*="anthropic"]'), 'no Anthropic logo or link');
   shown.window.document.querySelector('.ask-launch').click();
   shown.window.document.querySelector('#ask-input').value = 'My filter looks dirty';
   shown.window.document.querySelector('.ask-compose').dispatchEvent(new shown.window.Event('submit', { bubbles: true, cancelable: true }));
