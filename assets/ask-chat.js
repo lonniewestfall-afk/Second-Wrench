@@ -101,6 +101,17 @@
     return typeof href === 'string' && /^\/(answers\/|#\/|maintenance\/)/.test(href);
   }
 
+  function stripeAssignTarget(url) {
+    try {
+      const parsed = new URL(String(url || ''));
+      if (parsed.protocol !== 'https:') return '';
+      if (parsed.hostname === 'checkout.stripe.com' || parsed.hostname === 'billing.stripe.com') return parsed.toString();
+      return '';
+    } catch (err) {
+      return '';
+    }
+  }
+
   function alertKind(safety) {
     if (!safety || typeof safety !== 'object') return '';
     const code = String(safety.code || '');
@@ -251,12 +262,12 @@
       + '<button type="submit">Send</button></form>'
       + '<div class="ask-thumbs"></div>';
     panel.querySelector('.ask-disclaimer').textContent = DISCLAIMER;
-    if (preview) {
-      const credit = doc.createElement('p');
-      credit.className = 'ask-credit';
-      credit.textContent = CREDIT;
-      panel.querySelector('.ask-head-copy').appendChild(credit);
-    }
+    const credit = doc.createElement('p');
+    credit.className = 'ask-credit';
+    credit.textContent = CREDIT;
+    panel.querySelector('.ask-head-copy').appendChild(credit);
+    const account = preview ? buildAccount(doc) : null;
+    if (account) panel.querySelector('.ask-notice').insertAdjacentElement('afterend', account.root);
     const noticeToggle = panel.querySelector('.ask-notice-toggle');
     const disclaimerEl = panel.querySelector('.ask-disclaimer');
     noticeToggle.addEventListener('click', () => {
@@ -267,9 +278,9 @@
     });
 
     const log = panel.querySelector('.ask-log');
-    const form = panel.querySelector('form');
-    const input = panel.querySelector('textarea');
-    const send = panel.querySelector('button[type="submit"]');
+    const form = panel.querySelector('.ask-compose');
+    const input = form.querySelector('textarea');
+    const send = form.querySelector('button[type="submit"]');
     const fileInput = panel.querySelector('.ask-file');
     const thumbs = panel.querySelector('.ask-thumbs');
 
@@ -454,6 +465,7 @@
         if (!res.ok && res.status !== 200) addRow('assistant', message, [{ title: 'Start the guided check', href: '/#/' }], safety);
         else addRow('assistant', message, data.citations || [], safety);
         if (data && data.ok !== false && data.message) history.push({ role: 'assistant', content: data.message });
+        if (account) loadAccount();
       } catch (err) {
         hideTyping();
         addRow('assistant', 'The assistant did not answer. The guided check is still here.', [{ title: 'Start the guided check', href: '/#/' }]);
@@ -481,7 +493,194 @@
     doc.body.classList.add('ask-available');
     doc.body.appendChild(launch);
     doc.body.appendChild(panel);
+    if (account) loadAccount();
     return panel;
+
+    function loadAccount() {
+      return accountFetch('/api/auth/session').then(result => {
+        if (!result || !result.res.ok || !result.data || result.data.authEnabled !== true) return;
+        renderAccount(result.data);
+      }).catch(() => { /* sign-in stays hidden when the flag is off */ });
+    }
+
+    function buildAccount(doc) {
+      const root = doc.createElement('div');
+      root.className = 'ask-account';
+      root.hidden = true;
+      const status = doc.createElement('p');
+      status.className = 'ask-account-status';
+      const signForm = doc.createElement('form');
+      signForm.className = 'ask-signin';
+      const emailLabel = doc.createElement('label');
+      emailLabel.className = 'ask-field';
+      emailLabel.appendChild(doc.createTextNode('Email'));
+      const emailInput = doc.createElement('input');
+      emailInput.type = 'email';
+      emailInput.className = 'ask-email';
+      emailInput.autocomplete = 'email';
+      emailInput.maxLength = 254;
+      emailLabel.appendChild(emailInput);
+      const emailButton = doc.createElement('button');
+      emailButton.type = 'submit';
+      emailButton.textContent = 'Email me a code';
+      signForm.appendChild(emailLabel);
+      signForm.appendChild(emailButton);
+      const codeForm = doc.createElement('form');
+      codeForm.className = 'ask-code';
+      codeForm.hidden = true;
+      const codeLabel = doc.createElement('label');
+      codeLabel.className = 'ask-field';
+      codeLabel.appendChild(doc.createTextNode('Code'));
+      const codeInput = doc.createElement('input');
+      codeInput.className = 'ask-code-input';
+      codeInput.inputMode = 'numeric';
+      codeInput.autocomplete = 'one-time-code';
+      codeInput.maxLength = 6;
+      codeLabel.appendChild(codeInput);
+      const codeButton = doc.createElement('button');
+      codeButton.type = 'submit';
+      codeButton.textContent = 'Sign in';
+      codeForm.appendChild(codeLabel);
+      codeForm.appendChild(codeButton);
+      const disclosure = doc.createElement('p');
+      disclosure.className = 'ask-disclosure';
+      disclosure.hidden = true;
+      const subscribe = doc.createElement('button');
+      subscribe.type = 'button';
+      subscribe.className = 'ask-subscribe';
+      subscribe.hidden = true;
+      subscribe.textContent = 'Subscribe';
+      const portal = doc.createElement('button');
+      portal.type = 'button';
+      portal.className = 'ask-portal';
+      portal.hidden = true;
+      portal.textContent = 'Manage billing / Cancel';
+      const signOut = doc.createElement('button');
+      signOut.type = 'button';
+      signOut.className = 'ask-signout';
+      signOut.hidden = true;
+      signOut.textContent = 'Sign out';
+      root.appendChild(status);
+      root.appendChild(signForm);
+      root.appendChild(codeForm);
+      root.appendChild(disclosure);
+      root.appendChild(subscribe);
+      root.appendChild(portal);
+      root.appendChild(signOut);
+      const api = { root, status, signForm, codeForm, disclosure, subscribe, portal, signOut, email: '' };
+      signForm.addEventListener('submit', event => {
+        event.preventDefault();
+        const email = emailInput.value.trim();
+        if (!email || emailButton.disabled) return;
+        emailButton.disabled = true;
+        accountFetch('/api/auth/start', { email }).then(result => {
+          api.email = email;
+          codeForm.hidden = false;
+          status.textContent = (result.data && result.data.message) || 'If that inbox can receive mail, a sign-in code is on the way.';
+        }).catch(() => {
+          status.textContent = 'The email could not be sent. Try again in a few minutes.';
+        }).finally(() => { emailButton.disabled = false; });
+      });
+      codeForm.addEventListener('submit', event => {
+        event.preventDefault();
+        const code = codeInput.value.trim();
+        if (!api.email || !code || codeButton.disabled) return;
+        codeButton.disabled = true;
+        accountFetch('/api/auth/verify', { email: api.email, code }).then(result => {
+          if (!result.res.ok) {
+            status.textContent = (result.data && result.data.message) || 'That code is wrong or expired.';
+            return null;
+          }
+          codeInput.value = '';
+          return loadAccount();
+        }).catch(() => {
+          status.textContent = 'That code is wrong or expired.';
+        }).finally(() => { codeButton.disabled = false; });
+      });
+      subscribe.addEventListener('click', () => {
+        if (subscribe.disabled) return;
+        subscribe.disabled = true;
+        accountFetch('/api/billing/checkout', {}).then(result => {
+          const target = stripeAssignTarget(result.data && result.data.url);
+          if (result.res.ok && target) goStripe(target);
+          else status.textContent = (result.data && result.data.message) || 'Checkout could not be started. The guided check is at /#/.';
+        }).catch(() => {
+          status.textContent = 'Checkout could not be started. The guided check is at /#/.';
+        }).finally(() => { subscribe.disabled = false; });
+      });
+      portal.addEventListener('click', () => {
+        if (portal.disabled) return;
+        portal.disabled = true;
+        accountFetch('/api/billing/portal', {}).then(result => {
+          const target = stripeAssignTarget(result.data && result.data.url);
+          if (result.res.ok && target) goStripe(target);
+          else status.textContent = (result.data && result.data.message) || 'Billing could not be opened. The guided check is at /#/.';
+        }).catch(() => {
+          status.textContent = 'Billing could not be opened. The guided check is at /#/.';
+        }).finally(() => { portal.disabled = false; });
+      });
+      signOut.addEventListener('click', () => {
+        accountFetch('/api/auth/signout', {}).then(() => {
+          api.email = '';
+          return loadAccount();
+        }).catch(() => { status.textContent = 'Sign out did not finish. Try again.'; });
+      });
+      return api;
+    }
+
+    function accountFetch(path, body) {
+      const fetchImpl = (view && view.fetch) || fetch;
+      const headers = { accept: 'application/json' };
+      if (activePreview) headers['x-sw-preview'] = activePreview;
+      const init = { method: body ? 'POST' : 'GET', credentials: 'same-origin', headers };
+      if (body) {
+        headers['content-type'] = 'application/json';
+        init.body = JSON.stringify(body);
+      }
+      return fetchImpl(path, init).then(async res => {
+        let data = {};
+        try { data = await res.json(); } catch (err) { data = {}; }
+        return { res, data };
+      });
+    }
+
+    function renderAccount(data) {
+      account.root.hidden = false;
+      const signedIn = data.signedIn === true;
+      const billing = data.billingEnabled === true;
+      const entitled = data.entitled === true;
+      account.signForm.hidden = signedIn;
+      account.codeForm.hidden = signedIn || !account.email;
+      account.signOut.hidden = !signedIn;
+      account.disclosure.hidden = !(signedIn && billing && !entitled);
+      account.subscribe.hidden = !(signedIn && billing && !entitled);
+      account.portal.hidden = !(signedIn && billing && entitled);
+      if (data.disclosure) account.disclosure.textContent = data.disclosure;
+      if (signedIn && data.metering === true && entitled && Number.isInteger(data.answersLeft)) {
+        account.status.textContent = data.answersLeft + ' answers left this month';
+      } else if (signedIn) {
+        account.status.textContent = 'Signed in as ' + (data.email || 'your email');
+      } else {
+        account.status.textContent = 'Sign in with an email code.';
+      }
+      if (billing) softenFreeNotice();
+    }
+
+    function softenFreeNotice() {
+      const short = panel.querySelector('.ask-notice-short');
+      const toggle = short && short.querySelector('.ask-notice-toggle');
+      if (!short || !toggle || short.dataset.billing === '1') return;
+      short.dataset.billing = '1';
+      short.textContent = '';
+      short.appendChild(doc.createTextNode('Monthly plan. It can be wrong. Not a licensed HVAC tech, not a diagnosis, and not emergency help. '));
+      short.appendChild(toggle);
+    }
+
+    function goStripe(url) {
+      const target = stripeAssignTarget(url);
+      if (!target || !view || !view.location || typeof view.location.assign !== 'function') return;
+      try { view.location.assign(target); } catch (err) { /* navigation already started */ }
+    }
   }
 
   async function mountIfPreview(doc, config) {
@@ -525,7 +724,8 @@
     mountIfPreview,
     disclaimer: DISCLAIMER,
     credit: CREDIT,
-    /* Sign-in and voice stay unwired. Photos are re-encoded JPEGs for one send. */
-    extensions: { signIn: null, photoInput: 'jpeg', voice: null }
+    stripeAssignTarget,
+    /* Email sign-in is wired in the preview panel. Voice stays unwired. Photos are re-encoded JPEGs for one send. */
+    extensions: { signIn: 'email', photoInput: 'jpeg', voice: null }
   };
 });
