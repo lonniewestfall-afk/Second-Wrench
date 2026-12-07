@@ -140,5 +140,28 @@ module.exports=function(base,draft,CO){
  ]};
  if(results.ms_ice_cooling_wave1)results.ms_ice_cooling_wave1.avoid='Don’t chip or pick at the ice, or use a hair dryer, heat gun, hot water, a hose, or salt, or cover the unit. Don’t restart cooling while any ice remains.';
  if(results.ms_ice_keep_running)results.ms_ice_keep_running.avoid='Don’t chip or pick at the ice, use a hair dryer, heat gun, hot water, a hose, or salt, cover the unit, or keep restarting it.';
+ // Legal D-046: Hitachi TIMER-light and indicator rows, only after the named model is picked.
+ const hitachi=require('./ms-hitachi-codes');
+ const copy=o=>JSON.parse(JSON.stringify(o));
+ const live=(nodeId,optionId)=>{
+  const found=nodes[nodeId].options.find(o=>o.id===optionId);
+  if(!found)throw Error('Missing live mini-split option '+nodeId+'/'+optionId);
+  return copy(found);
+ };
+ const hazardLive=live('ms.error.capture','hazard_now');
+ const smellLive=live('ms.smell.observe','smell_sweet_chemical_sharp');
+ const hissLive=live('ms.sound.observe','sound_steady_hiss_indoor');
+ const coldLive=live('ms.heat.defrost_indoor','cold_exposure_risk');
+ const brand=copy(hitachi.entry);
+ for(const id of ['ms.error.capture','ms.error.manual_lookup']){
+  const opts=nodes[id].options;
+  const at=opts.findIndex(o=>o.id==='hazard_now');
+  if(at<0||opts.some(o=>o.id==='brand_hitachi'))throw Error('Hitachi entry point drifted on '+id);
+  opts.splice(at,0,copy(brand));
+ }
+ const msNode=(title,body,options)=>({section:'Error code',title,body,owner:'ms',diyTier:'basic',safetyGate:true,options});
+ nodes['ms.error.hitachi_model']=msNode(hitachi.heading,hitachi.caption,hitachi.modelOptions.map(copy).concat([copy(hazardLive)]));
+ nodes['ms.error.hitachi_timer_codes']=msNode(hitachi.timerTitle,[hitachi.howToRead,hitachi.hitS0,hitachi.caption].join('\n\n'),hitachi.timerRows.map(copy).concat([copy(smellLive),copy(hissLive),copy(hazardLive)]));
+ nodes['ms.error.hitachi_lights']=msNode(hitachi.lightsTitle,[hitachi.hitS0,hitachi.msUb51,hitachi.caption].join('\n\n'),[copy(coldLive)].concat(hitachi.lightRows.map(copy),[copy(smellLive),copy(hissLive),copy(hazardLive)]));
  return {nodes,results,backup,policy};
 };
