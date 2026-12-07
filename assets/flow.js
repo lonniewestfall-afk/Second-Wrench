@@ -2465,7 +2465,13 @@
         const node = nodes[id];
         if (node && id.indexOf('ms.') === 0) {
           node.options.forEach(op => {
-            if (op.next.charAt(0) !== '@') walkMs(op.next);
+            if (op.next.charAt(0) === '@') return;
+            // D-046 sends the Hitachi indicator rows into the existing defrost
+            // check. That check can later reach the code screen, which offers
+            // this table. Each step is still a homeowner choice. Skip only
+            // that return so the rest of the lane stays a DAG.
+            if (id === 'ms.error.hitachi_lights' && op.next === 'ms.heat.defrost_indoor') return;
+            walkMs(op.next);
           });
         }
         visiting.delete(id);
