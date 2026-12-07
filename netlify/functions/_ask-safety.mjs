@@ -101,6 +101,7 @@ function sparking(t) {
 }
 
 function refrigerantHandling(t) {
+  if (/\b(?:high|low)[\s-]?side\b[^.]{0,16}\bgauges?\b/.test(t) || /\bgauges?\b[^.]{0,16}\b(?:high|low)[\s-]?side\b/.test(t)) return true;
   const ref = /\b(refrigerants?|freon|r-?410a|r-?22|r-?32|r-?454b|r-?134a)\b/.test(t);
   const gaugeHit = /\b(manifold gauges?|gauge sets?|gauges)\b/.test(t)
     || (/\bgauge\b/.test(t) && (ref || /\b(ports?|manifolds?|hook(?:ed|ing|s)?|connect(?:ed|ing|s)?|freon|refrigerants?|charg(?:e|es|ed|ing))\b/.test(t)));
@@ -128,6 +129,8 @@ function panelRemoved(t, images) {
   if (/\b(?:removed|pulled|unscrewed) the (?:access |service |electrical )?panels?\b/.test(t)) return true;
   if (/\b(?:take|pull|remove|unscrew) the (?:access |service |electrical )?panels? off\b/.test(t)) return true;
   if (/\b(?:access |service |electrical |breaker )?panels?(?:'s|\s+is|\s+was|\s+are|\s+were)\s+(?:off|open|opened|removed|missing)\b/.test(t)) return true;
+  if (/\b(?:opened|removed|unscrewed|pulled)\b[^.]{0,60}\b(?:outdoor unit panels?|outdoor panels?|condenser panels?|furnace panels?|air handler panels?|blower panels?|blower doors?|breaker panels?|electrical panels?|service panels?|access panels?|panel covers?|fuse panels?|dead ?fronts?|disconnect box(?:es)?|disconnect doors?)\b/.test(t)) return true;
+  if (/\b(?:took|take|taken|pull(?:ed)?)\b[^.]{0,48}\b(?:outdoor unit panels?|outdoor panels?|condenser panels?|furnace panels?|blower panels?|blower doors?)\b[^.]{0,16}\boff\b/.test(t)) return true;
   if (/\blive boards?\b/.test(t)) return true;
   if (/\b(?:photos?|pictures?|pics?|images?) of the (?:live |open )?(?:control |circuit )?boards?\b/.test(t)) return true;
   if (/\b(?:control|circuit) boards?\b/.test(t) && (images || /\b(?:photos?|pictures?|pics?|images?|exposed|showing)\b/.test(t))) return true;
@@ -136,8 +139,8 @@ function panelRemoved(t, images) {
 }
 
 function panelOrLive(t) {
-  if (/\b(open|remove|unscrew|take off|opens|removes|removed|opening|removing)\b[^.]{0,48}\b(panel covers?|breaker panels?|electrical panels?|dead ?fronts?|disconnect box(?:es)?|disconnect doors?|service panels?|fuse panels?)\b/.test(t)) return 'panel';
-  if (/\btake\b[^.]{0,24}\b(panel covers?|dead ?fronts?|disconnect doors?)\b[^.]{0,16}\boff\b/.test(t)) return 'panel';
+  if (/\b(?:open(?:ed|ing|s)?|remove[ds]?|removing|unscrew(?:ed|ing|s)?|take off|takes off|took off|taken off)\b[^.]{0,60}\b(?:panel covers?|breaker panels?|electrical panels?|dead ?fronts?|disconnect box(?:es)?|disconnect doors?|service panels?|fuse panels?|outdoor unit panels?|outdoor panels?|condenser panels?|furnace panels?|air handler panels?|blower panels?|blower doors?)\b/.test(t)) return 'panel';
+  if (/\btake\b[^.]{0,40}\b(?:panel covers?|dead ?fronts?|disconnect doors?|outdoor unit panels?|outdoor panels?|condenser panels?|service panels?|electrical panels?|breaker panels?|access panels?)\b[^.]{0,16}\boff\b/.test(t)) return 'panel';
   if (/\b(look|see|reach) inside\b[^.]{0,30}\b(breaker panels?|electrical panels?|panels?|disconnect box(?:es)?)\b/.test(t)) return 'panel';
   if (/\b(live circuit|live wire|live electrical|energized circuit|work (it )?hot|on a live)\b/.test(t)) return 'live_circuit';
   if (/\b(multimeter|test (the )?voltage|measure voltage)\b[^.]{0,40}\b(panel|breaker|circuit|wire|terminal)\b/.test(t)) return 'live_circuit';
