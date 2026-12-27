@@ -1,0 +1,14 @@
+{
+  "syncedAt": "2026-12-27T16:38:55.534Z",
+  "hashes": {
+    "assets/flow.js": "754914e18ff3c9f7518f11d283d2260b77c6d34a05c1a5cdfac1cf05bb8e7ed9",
+    "assets/ts-lane.js": "2ca690085f3d5b01e876165406ce3d3918071a2f01cecfcfe29b81f643395108",
+    "assets/heating-lanes.js": "dd0bd81f7e96e0e71a1209b381c39cef9c5e2ed2edfbde8b6fa4b012e89788df",
+    "assets/ta-wave3.js": "1fb9411d46fa8a4574c89df0ddb23d4952c21898df2901b310db9fd37093efbb",
+    "assets/ts-data.json": "6008f92086005e5d95c6a518bdbf33f9eefde499b4c63864dd538f2cf2916e20",
+    "assets/heating-data.json": "7d50853ff3b13e04a800e7175051839365ff9a01b71e28bd1903173fd47414bc",
+    "content/mirrors/compiled.json": "aecc4f1a6a6d70a5f0752c8d91b37dbe15b67eff23240b750fca283836577eb7",
+    "content/mirrors/serve-v0.json": "cf226455f36d48847640c4a52dcfcc2e7e0d3d41230a783860642685b5ecead9"
+  },
+  "contentVersion": "2026-12-07.1"
+}

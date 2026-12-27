@@ -6,6 +6,10 @@ Tagline: Know what’s wrong. Know what’s safe. Know when to call.
 
 Contact: [support@secondwrench.co](mailto:support@secondwrench.co)
 
+## Native app
+
+The iOS and Android app lives in [`mobile/`](mobile/). It is a separate Expo project. The Netlify website build still publishes only the allowlisted site files.
+
 ## Netlify
 
 The repository root is the site root. Connect the repo in Netlify and publish `.` with no build step (`netlify.toml` sets `publish = "."`).
